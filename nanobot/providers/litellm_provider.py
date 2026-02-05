@@ -99,7 +99,8 @@ class LiteLLMProvider(LLMProvider):
         # For vLLM, use hosted_vllm/ prefix per LiteLLM docs
         # Convert openai/ prefix to hosted_vllm/ if user specified it
         if self.is_vllm:
-            model = f"hosted_vllm/{model}"
+            #model = f"hosted_vllm/{model}"
+            model = f"openai/{model}"
         
         # For Gemini, ensure gemini/ prefix if not already present
         if "gemini" in model.lower() and not model.startswith("gemini/"):
