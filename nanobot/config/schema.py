@@ -44,6 +44,16 @@ class ProviderConfig(BaseModel):
     api_key: str = ""
     api_base: str | None = None
 
+class GenericProviderConfig(BaseModel):
+    """Generic LLM provider configuration."""
+    enabled: bool = False
+    api_key: str = ""
+    api_base: str | None = None
+    model: str = ""
+    # Litellm custom parameters
+    api_version: str | None = None
+    timeout: float | None = None
+    max_retries: int = 0
 
 class ProvidersConfig(BaseModel):
     """Configuration for LLM providers."""
@@ -54,6 +64,12 @@ class ProvidersConfig(BaseModel):
     zhipu: ProviderConfig = Field(default_factory=ProviderConfig)
     vllm: ProviderConfig = Field(default_factory=ProviderConfig)
     gemini: ProviderConfig = Field(default_factory=ProviderConfig)
+
+    # NEW: Generic provider for any litellm-supported model
+    custom: GenericProviderConfig = Field(default_factory=GenericProviderConfig)
+
+    # NEW: Local/LLM server configuration
+    local: GenericProviderConfig = Field(default_factory=GenericProviderConfig)
 
 
 class GatewayConfig(BaseModel):

@@ -60,6 +60,29 @@ def save_config(config: Config, config_path: Path | None = None) -> None:
     with open(path, "w") as f:
         json.dump(data, f, indent=2)
 
+def get_provider_priority(self) -> list:
+    """Get providers in priority order for API key lookup."""
+    return [
+        "custom",
+        "local",
+        "openrouter",
+        "anthropic",
+        "openai",
+        "groq",
+        "zhipu",
+        "gemini",
+        "vllm",
+    ]
+
+def get_active_provider(self) -> str:
+    """Get the first configured provider."""
+    for name in self.get_provider_priority():
+        config = getattr(self.providers, name)
+        if config.enabled or (hasattr(config, 'api_key') and config.api_key):
+            return name
+        if hasattr(config, 'api_base') and config.api_base:
+            return name
+    return ""
 
 def convert_keys(data: Any) -> Any:
     """Convert camelCase keys to snake_case for Pydantic."""

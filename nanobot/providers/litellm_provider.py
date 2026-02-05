@@ -1,4 +1,4 @@
-"""LiteLLM provider implementation for multi-provider support."""
+"""Universal LiteLLM provider for all litellm-supported models."""
 
 import os
 from typing import Any
@@ -14,59 +14,83 @@ class LiteLLMProvider(LLMProvider):
     LLM provider using LiteLLM for multi-provider support.
     
     Supports OpenRouter, Anthropic, OpenAI, Gemini, and many other providers through
-    a unified interface.
+    a unified interface including:
+    - Cloud: OpenAI, Anthropic, Google, Groq, Cohere, Replicate, etc.
+    - Local: vLLM, LM Studio, Ollama, LocalAI, Text Generation WebUI
+    - Custom: Any OpenAI-compatible API endpoint
+    
+    Usage:
+        # OpenAI-compatible local server
+        provider = LiteLLMProvider(
+            api_base="http://localhost:8000/v1",
+            api_key="not-needed",
+            default_model="meta-llama/Llama-3-70b"
+        )
+        
+        # Generic litellm model
+        provider = LiteLLMProvider(
+            default_model="huggingfaceh4/zephyr-7b-beta"
+        )
     """
+    
+    # Mapping of litellm model patterns to their provider
+    # Leave empty to use litellm's automatic detection
+    PROVIDER_PATTERNS = {}
     
     def __init__(
         self, 
         api_key: str | None = None, 
         api_base: str | None = None,
         default_model: str = "anthropic/claude-opus-4-5"
+        litellm_kwargs: dict | None = None,
     ):
         super().__init__(api_key, api_base)
         self.default_model = default_model
+        self.litellm_kwargs = litellm_kwargs or {}
         
-        # Detect OpenRouter by api_key prefix or explicit api_base
-        self.is_openrouter = (
-            (api_key and api_key.startswith("sk-or-")) or
-            (api_base and "openrouter" in api_base)
-        )
-        
-        # Track if using custom endpoint (vLLM, etc.)
-        self.is_vllm = bool(api_base) and not self.is_openrouter
-        
-        # Configure LiteLLM based on provider
+        # Set API key environment variable for litellm
         if api_key:
-            if self.is_openrouter:
-                # OpenRouter mode - set key
-                os.environ["OPENROUTER_API_KEY"] = api_key
-            elif self.is_vllm:
-                # vLLM/custom endpoint - uses OpenAI-compatible API
-                os.environ["OPENAI_API_KEY"] = api_key
-            elif "anthropic" in default_model:
-                os.environ.setdefault("ANTHROPIC_API_KEY", api_key)
-            elif "openai" in default_model or "gpt" in default_model:
-                os.environ.setdefault("OPENAI_API_KEY", api_key)
-            elif "gemini" in default_model.lower():
-                os.environ.setdefault("GEMINI_API_KEY", api_key)
-            elif "zhipu" in default_model or "glm" in default_model or "zai" in default_model:
-                os.environ.setdefault("ZHIPUAI_API_KEY", api_key)
-            elif "groq" in default_model:
-                os.environ.setdefault("GROQ_API_KEY", api_key)
+            os.environ.setdefault("OPENAI_API_KEY", api_key)
         
+        # Set api_base for litellm
         if api_base:
             litellm.api_base = api_base
         
         # Disable LiteLLM logging noise
         litellm.suppress_debug_info = True
     
+    def _prepare_model(self, model: str) -> str:
+        """
+        Prepare model identifier for litellm.
+        
+        LiteLLM uses format: provider/model-name
+        
+        Examples:
+            - "anthropic/claude-3-opus-20240229"
+            - "openai/gpt-4"
+            - "huggingfaceh4/zephyr-7b-beta"
+            - "ollama/llama2"
+        """
+        # If already has provider prefix, return as-is
+        if "/" in model:
+            return model
+        
+        # For local/custom endpoints, use openai/ prefix for compatibility
+        # This works with vLLM, LM Studio, Ollama (with OpenAI compat)
+        if self.api_base:
+            return f"openai/{model}"
+        
+        # Default: try without prefix, litellm will auto-detect
+        return model
+    
     async def chat(
         self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None = None,
+        messages: list[dict],
+        tools: list[dict] | None = None,
         model: str | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
+        **kwargs,
     ) -> LLMResponse:
         """
         Send a chat completion request via LiteLLM.
@@ -77,44 +101,29 @@ class LiteLLMProvider(LLMProvider):
             model: Model identifier (e.g., 'anthropic/claude-sonnet-4-5').
             max_tokens: Maximum tokens in response.
             temperature: Sampling temperature.
+            **kwargs: Additional litellm parameters.
         
         Returns:
             LLMResponse with content and/or tool calls.
         """
         model = model or self.default_model
+        model = self._prepare_model(model)
         
-        # For OpenRouter, prefix model name if not already prefixed
-        if self.is_openrouter and not model.startswith("openrouter/"):
-            model = f"openrouter/{model}"
-        
-        # For Zhipu/Z.ai, ensure prefix is present
-        # Handle cases like "glm-4.7-flash" -> "zai/glm-4.7-flash"
-        if ("glm" in model.lower() or "zhipu" in model.lower()) and not (
-            model.startswith("zhipu/") or 
-            model.startswith("zai/") or 
-            model.startswith("openrouter/")
-        ):
-            model = f"zai/{model}"
-        
-        # For vLLM, use hosted_vllm/ prefix per LiteLLM docs
-        # Convert openai/ prefix to hosted_vllm/ if user specified it
-        if self.is_vllm:
-            model = f"hosted_vllm/{model}"
-        
-        # For Gemini, ensure gemini/ prefix if not already present
-        if "gemini" in model.lower() and not model.startswith("gemini/"):
-            model = f"gemini/{model}"
-        
-        kwargs: dict[str, Any] = {
+        kwargs: dict = {
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
+            **self.litellm_kwargs,
         }
         
-        # Pass api_base directly for custom endpoints (vLLM, etc.)
+        # Pass api_base directly for custom endpoints
         if self.api_base:
             kwargs["api_base"] = self.api_base
+        
+        # Don't pass api_key if using custom endpoint (may not be needed)
+        if self.api_key and not self.api_base:
+            kwargs["api_key"] = self.api_key
         
         if tools:
             kwargs["tools"] = tools

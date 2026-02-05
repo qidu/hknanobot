@@ -269,8 +269,33 @@ def gateway(
     
     asyncio.run(run())
 
-
-
+def _create_provider(config, model: str | None = None):
+    """Create provider based on configuration."""
+    from nanobot.providers.litellm_provider import LiteLLMProvider
+    
+    # Check custom/local provider first
+    if config.providers.custom.enabled:
+        return LiteLLMProvider(
+            api_key=config.providers.custom.api_key or None,
+            api_base=config.providers.custom.api_base or None,
+            default_model=config.providers.custom.model or model or "gpt-4o",
+        )
+    
+    if config.providers.local.api_base:
+        return LiteLLMProvider(
+            api_key=config.providers.local.api_key or "not-needed",
+            api_base=config.providers.local.api_base,
+            default_model=config.providers.local.model or model or "gpt-4o",
+        )
+    
+    # Fall back to existing logic
+    api_key = config.get_api_key()
+    api_base = config.get_api_base()
+    return LiteLLMProvider(
+        api_key=api_key,
+        api_base=api_base,
+        default_model=model or config.agents.defaults.model
+    )
 
 # ============================================================================
 # Agent Commands
